@@ -55,6 +55,18 @@ curl --fail http://127.0.0.1:18333/api/auth/login \
 
 验收可比较容量 0、5 和超过全部候选的清单，核对每个工位时段只有一单，再把停留时长固定后验证拟合失败。
 
+## 提示牌抽签试验
+
+审核通过的运行成为全程唯一的长停留判定模型。`POST /api/experiments` 以 `name` 与 `run_id` 创建试验，把该获批模型固定在试验上；同名同运行的重复创建返回原试验。创建、开场、散场和登记时长由 analyst 完成，读取接口对三种角色开放。
+
+1. 开场前 `POST /api/experiments/{id}/sessions` 抽签，请求携带 `Idempotency-Key`。重试返回原签，不会重复占牌；`GET .../sessions/{session_id}` 可随时回读原签与抽签时的概率。
+2. 新提示牌全场只有一块：抽到即占用至散场，期间其余开场只能抽旧牌（概率记为 1.0），这些场不计入牌效。新牌空着时新旧都能抽到，表现好的牌概率更高，限幅在 0.1–0.9。
+3. 散场 `POST .../sessions/{id}/close` 释放新牌，可登记临时换上的实际牌；牌效仍按原签计算。
+4. `PUT .../sessions/{id}/outcome` 用固定模型判定长停留。迟到记录同样补入牌效；相同时长重复提交返回原结果，冲突时长返回 409。
+5. `GET /api/experiments/{id}/effect` 按抽签时记录的概率做逆概率加权，输出新旧牌长停留率之差 `adjusted_long_dwell_reduction` 与未校正值。
+
+抽签概率取后验下新牌长停留率更低的概率（均匀先验），只用新旧牌都可抽的场的记录；牌效同样只统计这些场。
+
 ## 观测与算法
 
 每行均需提供批次内唯一的 `id`。范围、参数默认值和错误由 `/api/workflow` 与 API 共同约束。
@@ -70,10 +82,11 @@ curl --fail http://127.0.0.1:18333/api/auth/login \
 
 ## 源码
 
-- `backend/src/domain/` 定义观测、算法、复核门槛和样本。
+- `backend/src/domain/` 定义观测、算法、复核门槛、样本和提示牌抽签试验逻辑。
 - `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询。
 - `backend/src/worker.py` 执行后台任务。PostgreSQL 保存队列和领取租约，Redis 加速唤醒并执行请求配额。
 - `backend/migrations/` 保存数据库约束。角色、作业状态及审核枚举同时见 `backend/src/enums.py`。
+- `backend/tests/` 覆盖试验逻辑单元测试与端到端流程，需本地 PostgreSQL 与 Redis。
 
 本地开发使用 Python 3.11.2，容器构建时验证补丁版本。安装 `backend/requirements.txt` 并设置 `DATABASE_URL`、`REDIS_URL`、`JWT_SECRET` 后，在 `backend/` 执行 `uvicorn src.app:app` 及 `python -m src.worker`。也可以直接通过 Compose 验证完整工作流。
 
